@@ -6,6 +6,12 @@ A small Windows tray app for the **Clevo NH58AF1** laptop (NH5xAx board). It rea
 
 > **Only for the Clevo NH58AF1.** It has been tested on that one laptop. Other Clevo models may use different fan commands, so don't assume it works there. This is an unofficial project, not connected to Clevo. Changing fan speeds, CPU clock or voltage is at your own risk.
 
+## Why I made this
+
+I've tested multiple Clevo fan controls, and most of them fail because the Vanguard anti-cheat makes you disable a driver that the fan control needs to read the temperature.
+
+My app fixes that by using Clevo's own signed driver instead, the same one Clevo Control Center uses. It reads the temperatures and sets the fan speeds through that driver, so there's nothing you have to disable. On my laptop it runs with Vanguard on. [More on how it works](#how-it-works-with-vanguard).
+
 ## Requirements
 
 - Clevo NH58AF1 with Windows 10 or 11 (64-bit)
@@ -39,7 +45,7 @@ To uninstall, pick **Remove boot service (admin)...**, turn off **Start tray wit
 
 Do the same three steps. The fans start on the default curve and the CPU on AMD stock. To keep your own settings, back up `fancurve.ini` and `cpu.ini` from `C:\ProgramData\ClevoFanControl` before the reset, and copy them back into that folder after setup.
 
-## Why it is compatible with Vanguard
+## How it works with Vanguard
 
 Many fan tools reach the embedded controller through generic port-I/O kernel drivers, such as `WinRing0x64.sys` and `inpoutx64.sys`. Vanguard blocks those drivers because they are known to be exploitable.
 
