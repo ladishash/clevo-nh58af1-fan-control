@@ -9,24 +9,41 @@ A small Windows tray app for the **Clevo NH58AF1** laptop (NH5xAx board). It rea
 ## Requirements
 
 - Clevo NH58AF1 with Windows 10 or 11 (64-bit)
-- Clevo's **Acpi Bridge** driver, which comes with Control Center ("Control Center Hotkey Service")
-- Only for the CPU clock and voltage part: a Ryzen 9 3900 and the [PawnIO](https://pawnio.eu) driver
+- An internet connection the first time, if the drivers aren't installed yet
+- Only for the CPU clock and voltage part: a Ryzen 9 3900
+
+You don't need Clevo Control Center. The app installs the drivers it needs.
 
 ## Install
 
 1. Download **ClevoFanControl.exe** from the [latest release](https://github.com/ladishash/clevo-nh58af1-fan-control/releases/latest) and put it in a folder you'll keep.
-2. Open it. The temperature appears in the tray, and the app starts controlling the fans.
-3. Optional: right-click the tray icon and pick **Install boot service (admin)...** to control the fans from boot.
+2. Open it and click **Set up**. Windows asks for permission once.
+3. When it's done, the temperature appears in the tray. The fans are now controlled from boot, and the tray starts when you sign in.
+
+![The setup window, listing the two drivers, the boot service and the tray icon](docs/setup.png)
+
+Setup skips anything you already have. The files come from the official sources, and each one is checked against a fixed SHA-256 before it's installed:
+
+| What | For | From |
+|---|---|---|
+| Clevo Acpi Bridge 1.0.0.9 and 7.0.67.0 | Fan control | Microsoft's update servers |
+| [PawnIO](https://pawnio.eu) 2.2.0 | CPU clock and voltage | [PawnIO's GitHub releases](https://github.com/namazso/PawnIO.Setup/releases) |
+
+If you choose **Not now**, you can run it later with **Install missing parts (admin)...** in the tray menu.
 
 Windows may warn about an unknown publisher, because the app isn't code-signed. You can also [build it yourself](#build).
 
-To uninstall, pick **Remove boot service (admin)...**, turn off **Start tray with Windows**, exit the tray and delete the folder. The service's own copy and settings stay behind in `C:\Program Files\ClevoFanControl` and `C:\ProgramData\ClevoFanControl`, so delete those too.
+To uninstall, pick **Remove boot service (admin)...**, turn off **Start tray with Windows**, exit the tray and delete the folder. The service's own copy and settings stay behind in `C:\Program Files\ClevoFanControl` and `C:\ProgramData\ClevoFanControl`, so delete those too. PawnIO has its own entry in Windows' installed apps.
+
+### After resetting Windows
+
+Do the same three steps. The fans start on the default curve and the CPU on AMD stock. To keep your own settings, back up `fancurve.ini` and `cpu.ini` from `C:\ProgramData\ClevoFanControl` before the reset, and copy them back into that folder after setup.
 
 ## Why it is compatible with Vanguard
 
 Many fan tools reach the embedded controller through generic port-I/O kernel drivers, such as `WinRing0x64.sys` and `inpoutx64.sys`. Vanguard blocks those drivers because they are known to be exploitable.
 
-The fan control does not install or load any driver. It calls `InsydeDCHU.dll`, which talks to Clevo's own signed **Acpi Bridge** driver (the "Control Center Hotkey Service"). Clevo Control Center 3.0 uses this same interface. The firmware then handles the fans through its ACPI `_DSM` method (UUID `93f224e4-fbdc-4bbf-add6-db71bdc0afad`).
+The fan control does not use a driver like that. It calls `InsydeDCHU.dll`, which talks to Clevo's own signed **Acpi Bridge** driver (the "Control Center Hotkey Service"). Clevo Control Center 3.0 uses this same interface. The firmware then handles the fans through its ACPI `_DSM` method (UUID `93f224e4-fbdc-4bbf-add6-db71bdc0afad`).
 
 | Command | Meaning |
 |---|---|

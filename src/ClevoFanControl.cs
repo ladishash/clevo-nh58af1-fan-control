@@ -35,7 +35,7 @@ using Diag = System.Diagnostics;
 
 [assembly: System.Reflection.AssemblyTitle("ClevoFanControl")]
 [assembly: System.Reflection.AssemblyProduct("ClevoFanControl")]
-[assembly: System.Reflection.AssemblyVersion("1.0.0.0")]
+[assembly: System.Reflection.AssemblyVersion("1.1.0.0")]
 
 namespace ClevoFanControl
 {
@@ -70,7 +70,7 @@ namespace ClevoFanControl
             if (Ready) return;
             string dll = FindDll();
             if (dll == null)
-                throw new Exception("InsydeDCHU.dll not found. Is the Clevo 'Control Center Hotkey Service' / Acpi Bridge driver installed?");
+                throw new Exception("Clevo's Acpi Bridge driver isn't installed (InsydeDCHU.dll not found). Open the app again and choose 'Set up', or run Windows Update.");
             IntPtr h = LoadLibraryW(dll);
             if (h == IntPtr.Zero)
                 throw new Exception("Could not load " + dll + " (error " + Marshal.GetLastWin32Error() + ")");
@@ -84,7 +84,7 @@ namespace ClevoFanControl
             setData = (SetFn)Marshal.GetDelegateForFunctionPointer(s, typeof(SetFn));
         }
 
-        static string FindDll()
+        public static string FindDll()
         {
             var candidates = new List<string>();
             try
@@ -638,7 +638,7 @@ namespace ClevoFanControl
         CpuTray cpuTray;
         readonly NotifyIcon tray = new NotifyIcon();
         readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer();
-        ToolStripMenuItem miCurve, miAuto, miMax, miStartup, miStatus, miService, miServiceAction;
+        ToolStripMenuItem miCurve, miAuto, miMax, miStartup, miStatus, miService, miServiceAction, miSetup;
         DateTime lastTrayUpdate = DateTime.MinValue, lastSvcCheck = DateTime.MinValue;
         bool suspended, serviceRunning, serviceInstalled;
         IntPtr iconHandle = IntPtr.Zero;
@@ -673,6 +673,8 @@ namespace ClevoFanControl
             menu.Items.Add(miStartup);
             miServiceAction = new ToolStripMenuItem("...", null, delegate { ToggleService(); });
             menu.Items.Add(miServiceAction);
+            miSetup = new ToolStripMenuItem("Install missing parts (admin)...", null, delegate { RunSetup(); });
+            menu.Items.Add(miSetup);
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add("Exit tray", null, delegate { ExitThread(); });
 
@@ -725,6 +727,7 @@ namespace ClevoFanControl
                            : serviceInstalled ? "Boot service: installed but stopped (tray is controlling)"
                            : "Boot service: not installed (fans controlled only after sign-in)";
             miServiceAction.Text = serviceInstalled ? "Remove boot service (admin)..." : "Install boot service (admin)...";
+            miSetup.Visible = Setup.AnythingMissing;
         }
 
         void CheckService(bool force)
@@ -831,6 +834,16 @@ namespace ClevoFanControl
                 return true;
             }
             catch (System.ComponentModel.Win32Exception) { return false; } // UAC prompt cancelled
+        }
+
+        void RunSetup()
+        {
+            using (var dlg = new SetupDialog(Setup.Describe())) if (dlg.ShowDialog() != DialogResult.OK) return;
+            if (LocalControl) ctl.ReleaseToFirmware(); // this thread waits for setup, so don't leave the fans on a fixed speed
+            bool handedOver = Setup.RunAndHandOver();
+            CheckService(true);
+            if (handedOver) { LocalControl = false; ExitThread(); return; }
+            ctl.Reset(); UpdateMenu();
         }
 
         void ToggleService()
@@ -987,6 +1000,7 @@ namespace ClevoFanControl
             Func<string, bool> has = a => args.Any(x => x.Equals(a, StringComparison.OrdinalIgnoreCase));
 
             if (has("--install-service")) return AdminAction(delegate { ServiceSetup.Install(Application.ExecutablePath); }, "Installing the boot service");
+            if (has("--setup")) return Setup.RunElevated(); // installs everything that's missing (needs admin)
             if (has("--uninstall-service")) return AdminAction(ServiceSetup.Uninstall, "Removing the boot service");
 
             ExitSignal = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\ClevoFanControl.Exit");
@@ -1018,6 +1032,12 @@ namespace ClevoFanControl
                 AppDomain.CurrentDomain.UnhandledException += delegate { if (TrayApp.LocalControl) Dchu.SetAuto(); };
                 Application.ThreadException += delegate(object s, ThreadExceptionEventArgs e) { if (TrayApp.LocalControl) Dchu.SetAuto(); MessageBox.Show(e.Exception.ToString(), "ClevoFanControl error"); };
                 AppDomain.CurrentDomain.ProcessExit += delegate { if (TrayApp.LocalControl) Dchu.SetAuto(); };
+                if (Setup.ShouldOffer)
+                {
+                    bool yes;
+                    using (var dlg = new SetupDialog(Setup.Describe())) yes = dlg.ShowDialog() == DialogResult.OK;
+                    if (yes && Setup.RunAndHandOver()) { try { mutex.ReleaseMutex(); } catch { } return 0; } // the installed copy takes over
+                }
                 try { Dchu.Init(); }
                 catch (Exception ex) { MessageBox.Show(ex.Message, "ClevoFanControl", MessageBoxButtons.OK, MessageBoxIcon.Error); return 1; }
                 Application.Run(new TrayApp());
