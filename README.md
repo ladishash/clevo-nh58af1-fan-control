@@ -14,10 +14,11 @@ A small Windows tray app for the **Clevo NH58AF1** laptop (NH5xAx board). It rea
 
 ## Install
 
-1. Download this repo (**Code > Download ZIP**) and extract it to a folder you'll keep.
-2. Build the app as shown under [Build](#build). It takes one command and nothing extra to install.
-3. Open `ClevoFanControl.exe`. The temperature appears in the tray.
-4. Optional: right-click the tray icon and pick **Install boot service (admin)...** to control the fans from boot.
+1. Download **ClevoFanControl.exe** from the [latest release](https://github.com/ladishash/clevo-nh58af1-fan-control/releases/latest) and put it in a folder you'll keep.
+2. Open it. The temperature appears in the tray, and the app starts controlling the fans.
+3. Optional: right-click the tray icon and pick **Install boot service (admin)...** to control the fans from boot.
+
+Windows may warn about an unknown publisher, because the app isn't code-signed. You can also [build it yourself](#build).
 
 To uninstall, pick **Remove boot service (admin)...**, turn off **Start tray with Windows**, exit the tray and delete the folder. The service's own copy and settings stay behind in `C:\Program Files\ClevoFanControl` and `C:\ProgramData\ClevoFanControl`, so delete those too.
 

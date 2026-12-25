@@ -33,6 +33,10 @@ using System.Windows.Forms;
 using Microsoft.Win32;
 using Diag = System.Diagnostics;
 
+[assembly: System.Reflection.AssemblyTitle("ClevoFanControl")]
+[assembly: System.Reflection.AssemblyProduct("ClevoFanControl")]
+[assembly: System.Reflection.AssemblyVersion("1.0.0.0")]
+
 namespace ClevoFanControl
 {
     // ------------------------------------------------------------------ hardware
