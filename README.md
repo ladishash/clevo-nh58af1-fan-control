@@ -1,10 +1,10 @@
 # Clevo NH58AF1 Fan Control
 
-A small Windows tray app for the **Clevo NH58AF1** laptop (NH5xAx board). It reads the CPU and GPU temperatures and sets the fan speeds from a fan curve you control. It can also set a fixed CPU clock and voltage on the Ryzen 9 3900.
+This is a small Windows tray app for the **Clevo NH58AF1** laptop (NH5xAx board). It reads the CPU and GPU temperatures and runs the fans on a curve you set yourself. If you have the Ryzen 9 3900, you can also give the CPU a fixed clock and voltage.
 
 ![The tray menu, showing the CPU and GPU temperatures, fan speeds and fan modes](docs/tray-menu.png)
 
-> **Only for the Clevo NH58AF1.** It has been tested on that one laptop. Other Clevo models may use different fan commands, so don't assume it works there. This is an unofficial project, not connected to Clevo. Changing fan speeds, CPU clock or voltage is at your own risk.
+> **Only for the Clevo NH58AF1.** I've only tested it on that one laptop. Other Clevo models may use different fan commands, so don't assume it works there. This is an unofficial project, not connected to Clevo. Changing fan speeds, CPU clock or voltage is at your own risk.
 
 ## Why I made this
 
@@ -15,41 +15,41 @@ My app fixes that by using Clevo's own signed driver instead, the same one Clevo
 ## Requirements
 
 - Clevo NH58AF1 with Windows 10 or 11 (64-bit)
-- An internet connection the first time, if the drivers aren't installed yet
-- Only for the CPU clock and voltage part: a Ryzen 9 3900
+- An internet connection the first time, if you don't have the drivers yet
+- A Ryzen 9 3900, but only if you want to change the CPU clock and voltage
 
-You don't need Clevo Control Center. The app installs the drivers it needs.
+You don't need Clevo Control Center, because the app installs the drivers it needs.
 
 ## Install
 
 1. Download **ClevoFanControl.exe** from the [latest release](https://github.com/ladishash/clevo-nh58af1-fan-control/releases/latest) and put it in a folder you'll keep.
 2. Open it and click **Set up**. Windows asks for permission once.
-3. When it's done, the temperature appears in the tray. The fans are now controlled from boot, and the tray starts when you sign in.
+3. When it's done, you'll see the temperature in the tray. The app now controls the fans from boot, and the tray starts when you sign in.
 
 ![The setup window, listing the two drivers, the boot service and the tray icon](docs/setup.png)
 
-Setup skips anything you already have. The files come from the official sources, and each one is checked against a fixed SHA-256 before it's installed:
+If you already have one of the drivers, setup skips it. It downloads the rest from the official sources and checks each file against a fixed SHA-256 before installing it:
 
 | What | For | From |
 |---|---|---|
 | Clevo Acpi Bridge 1.0.0.9 and 7.0.67.0 | Fan control | Microsoft's update servers |
 | [PawnIO](https://pawnio.eu) 2.2.0 | CPU clock and voltage | [PawnIO's GitHub releases](https://github.com/namazso/PawnIO.Setup/releases) |
 
-If you choose **Not now**, you can run it later with **Install missing parts (admin)...** in the tray menu.
+If you clicked **Not now**, you can still run setup later with **Install missing parts (admin)...** in the tray menu.
 
-Windows may warn about an unknown publisher, because the app isn't code-signed. You can also [build it yourself](#build).
+The app isn't code-signed, so Windows may warn you about an unknown publisher. You can also [build it yourself](#build).
 
-To uninstall, pick **Remove boot service (admin)...**, turn off **Start tray with Windows**, exit the tray and delete the folder. The service's own copy and settings stay behind in `C:\Program Files\ClevoFanControl` and `C:\ProgramData\ClevoFanControl`, so delete those too. PawnIO has its own entry in Windows' installed apps.
+To uninstall it, pick **Remove boot service (admin)...**, turn off **Start tray with Windows**, exit the tray and delete the folder. The service leaves its own copy and your settings in `C:\Program Files\ClevoFanControl` and `C:\ProgramData\ClevoFanControl`, so delete those too. PawnIO is listed separately in Windows' installed apps.
 
 ### After resetting Windows
 
-Do the same three steps. The fans start on the default curve and the CPU on AMD stock. To keep your own settings, back up `fancurve.ini` and `cpu.ini` from `C:\ProgramData\ClevoFanControl` before the reset, and copy them back into that folder after setup.
+Do the same three steps again. The fans start on the default curve and the CPU on AMD stock. If you want your own settings back, copy `fancurve.ini` and `cpu.ini` from `C:\ProgramData\ClevoFanControl` to somewhere safe before the reset, and put them back in that folder after setup.
 
 ## How it works with Vanguard
 
-Many fan tools reach the embedded controller through generic port-I/O kernel drivers, such as `WinRing0x64.sys` and `inpoutx64.sys`. Vanguard blocks those drivers because they are known to be exploitable.
+A lot of fan tools reach the embedded controller through generic port-I/O kernel drivers like `WinRing0x64.sys` and `inpoutx64.sys`. Those are known to be exploitable, so Vanguard blocks them.
 
-This app controls the fans through `InsydeDCHU.dll`, which talks to Clevo's own signed **Acpi Bridge** driver (the "Control Center Hotkey Service"). Clevo Control Center 3.0 uses the same interface. The firmware then handles the fans through its ACPI `_DSM` method (UUID `93f224e4-fbdc-4bbf-add6-db71bdc0afad`).
+This app goes through `InsydeDCHU.dll`, which talks to Clevo's own signed **Acpi Bridge** driver (the "Control Center Hotkey Service"). Clevo Control Center 3.0 does it the same way. From there the firmware handles the fans through its ACPI `_DSM` method (UUID `93f224e4-fbdc-4bbf-add6-db71bdc0afad`).
 
 | Command | Meaning |
 |---|---|
@@ -58,79 +58,78 @@ This app controls the fans through `InsydeDCHU.dll`, which talks to Clevo's own 
 | `0x68` | Set duty: `fan1 \| fan2<<8 \| fan3<<16` |
 | `0x69` | Back to firmware auto (`0xF` = all fans) |
 
-You don't need administrator rights to control the fans, only for the setup.
+You only need administrator rights for the setup, not to control the fans.
 
 ## Use
 
-The tray icon shows the hottest temperature. It's green below 70 °C, orange from 70 °C and red from 85 °C. Right-click it to switch between **Custom fan curve**, **Clevo firmware auto** and **Max (100%)**.
+The tray icon shows whichever is hotter, the CPU or the GPU. It's green below 70 °C, orange from 70 °C and red from 85 °C. Right-click it to choose between **Custom fan curve**, **Clevo firmware auto** and **Max (100%)**.
 
-The boot service (`ClevoFanControl` in Services) controls the fans from early in boot, before the sign-in screen. It runs as LocalSystem from `C:\Program Files\ClevoFanControl`, which only admins can change. You can install or remove it with **Install/Remove boot service (admin)...** in the tray menu. While the service is running, the tray only displays and changes settings. Without it, the tray controls the fans itself.
+The boot service (`ClevoFanControl` in Services) is what controls the fans early in boot, before you even get to the sign-in screen. While it's running, the tray only shows the temperatures and changes settings. If it isn't, the tray controls the fans itself. The service runs as LocalSystem from `C:\Program Files\ClevoFanControl`, which only admins can change, and you can add or remove it with **Install/Remove boot service (admin)...** in the tray menu.
 
-Settings are in `C:\ProgramData\ClevoFanControl\fancurve.ini`, or in `fancurve.ini` next to the app if the service was never installed. Open them with **Edit settings...** in the tray menu. Each curve point is a `temperature:percent` pair, and the app interpolates between points. Changes apply within a second.
+To change the curve, pick **Edit settings...** in the tray menu. That opens `C:\ProgramData\ClevoFanControl\fancurve.ini`, or the `fancurve.ini` next to the app if you never installed the service. A curve is a list of `temperature:percent` points, and the app fills in the speeds between them. Changes apply within a second.
 
-The service keeps a log in `C:\ProgramData\ClevoFanControl\service.log`. It includes how many seconds after boot the service started controlling the fans.
+If you want to know what the service is doing, look in `C:\ProgramData\ClevoFanControl\service.log`. It even says how many seconds after boot it took over the fans.
 
-**Start tray with Windows** creates a Task Scheduler logon task named `ClevoFanControl` that starts the tray as soon as you sign in.
+**Start tray with Windows** makes a Task Scheduler logon task called `ClevoFanControl`, which starts the tray as soon as you sign in.
 
-After rebuilding, run **Install boot service** again to update the copy in Program Files.
+If you rebuild the app, run **Install boot service** again so the copy in Program Files gets updated.
 
 ## CPU clock and voltage
 
 ![The CPU clock and voltage menu, with the running setting at the top](docs/cpu-menu.png)
 
-The tray's **CPU clock & voltage** submenu sets a fixed all-core clock and core voltage on the Ryzen 9 3900 (Zen 2 "Matisse"). You can choose:
+Under **CPU clock & voltage** in the tray menu, you can set one clock for all cores and a fixed core voltage on the Ryzen 9 3900 (Zen 2 "Matisse"). You can choose:
 
 - **Stock (AMD default)**
 - **Cool:** 3.1 GHz @ 1.000 V
 - **Balanced:** 3.6 GHz @ 1.125 V
 - **Custom...**
 
-The presets are starting points. Every chip is different, so stress-test any setting before relying on it, including the one in the picture, which is tuned for one particular laptop.
+Treat the presets as a starting point. Every chip is different, so stress-test a setting before you rely on it. Don't just copy the one in the picture either, because it's tuned for my laptop.
 
 ![The custom dialog, with fields for the clock in MHz and the voltage in mV](docs/custom-cpu.png)
 
-The boot service sends the same SMU mailbox commands ZenStates uses (`EnableOcMode`, `SetOverclockFrequencyAllCores`, `SetOverclockCpuVid`, `DisableOcMode`). It sends them through the signed [PawnIO](https://pawnio.eu) driver and its RyzenSMU module, which is embedded in the exe (LGPL-2.1, from PawnIO.Modules 0.2.12). WinRing0 and inpoutx64 are not used. The service runs as LocalSystem because PawnIO only accepts SYSTEM and Administrators. The tray only writes requests to `C:\ProgramData\ClevoFanControl\cpu.ini`.
+The boot service sends the CPU the same SMU mailbox commands that ZenStates uses (`EnableOcMode`, `SetOverclockFrequencyAllCores`, `SetOverclockCpuVid`, `DisableOcMode`). They go through the signed [PawnIO](https://pawnio.eu) driver and its RyzenSMU module, which is built into the exe (LGPL-2.1, from PawnIO.Modules 0.2.12). It doesn't use WinRing0 or inpoutx64. PawnIO only accepts SYSTEM and Administrators, so that's why the service runs as LocalSystem. The tray only writes what you asked for to `C:\ProgramData\ClevoFanControl\cpu.ini`.
 
 ### Limits and crash protection
 
-You can set 2000–4200 MHz and 900–1300 mV, in 6.25 mV steps. CPU control stays off on any CPU other than Matisse.
+You can go from 2000 to 4200 MHz and from 900 to 1300 mV, in steps of 6.25 mV. On any CPU other than Matisse, CPU control stays off.
 
-Before changing anything, the service saves "a custom setting is active" to disk. If Windows crashes, freezes or is forced off while a custom setting is active, the next boot marks that setting as failed. To retry it, choose it again from the menu.
+Before the service changes anything, it writes "a custom setting is active" to disk. If Windows then crashes, freezes or gets forced off, the next boot marks that setting as failed. You can try it again by choosing it from the menu.
 
-A setting is applied right away at boot only after it has run 10 minutes without problems or passed the 10-minute stress test (**Stress-test current setting**). An untested setting waits 60 s after boot. While a setting waits, or after it crashed, the service runs your closest proven setting: the lowest proven voltage at the same clock, or else your most recently proven setting at a lower clock. If nothing has been proven yet, it uses AMD stock.
+A setting only gets applied right away at boot once it has run for 10 minutes without problems or passed the 10-minute stress test (**Stress-test current setting**). If it hasn't, it waits until 60 s after boot. While a setting waits, or after it crashed, the service runs the closest one that's proven: the lowest proven voltage at the same clock, or else the most recently proven setting at a lower clock. If you don't have a proven one yet, you get AMD stock.
 
-On battery, the CPU runs at AMD stock unless you choose another setting in the **On battery** submenu (3.0 GHz at most). Stopping the service puts the CPU back on stock, and so does a restart, until the service applies a setting again.
+On battery the CPU runs at AMD stock, unless you choose something else in the **On battery** submenu (3.0 GHz at most). Stopping the service puts the CPU back on stock. So does a restart, until the service applies your setting again.
 
-The tray and the service share settings files. A busy file never changes the CPU setting or marks a setting failed; only CPU (SMU) errors do.
+The tray and the service use the same settings files. If a file is busy, that never changes your CPU setting or marks it failed. Only CPU (SMU) errors do.
 
 ### Temperature guard
 
-A custom setting switches off AMD's own heat and power limits, so the service watches the CPU temperature.
+A custom setting turns off AMD's own heat and power limits, so the service keeps an eye on the CPU temperature.
 
-- At or above `guard_trip_c` (92 °C) for 5 s, or 97 °C at once, it switches to AMD stock and shows a tray notification. The same happens if no temperature reading arrives for 30 s.
-- Your setting comes back once the CPU has stayed at or below `guard_resume_c` (75 °C) for 60 s. Each trip within 15 minutes doubles that wait, up to 10 min.
-- Nothing overrides a trip, including choosing a setting in the menu.
-- You can change both temperatures in `cpu.ini`. The trip point can be 60–95 °C, and the release point must be at least 5 °C lower.
+- If the CPU stays at or above `guard_trip_c` (92 °C) for 5 s, or hits 97 °C, the service switches to AMD stock and shows a tray notification. It does the same if it gets no temperature reading for 30 s.
+- You get your setting back once the CPU has stayed at or below `guard_resume_c` (75 °C) for 60 s. If it trips again within 15 minutes, that wait doubles, up to 10 min.
+- Nothing overrides a trip, not even choosing a setting in the menu.
+- You can change both temperatures in `cpu.ini`. The trip point can be 60–95 °C, and the release point has to be at least 5 °C lower.
 
-Heat never marks a setting failed. If a stress test stops because the guard tripped, or at 95 °C, the result is "too hot", which is inconclusive. Only calculation errors and WHEA hardware errors make a setting fail the test.
+Heat never marks a setting as failed. If a stress test stops because the guard tripped or the CPU reached 95 °C, you get "too hot", which doesn't tell you if the setting is stable. A setting only fails the test on calculation errors and WHEA hardware errors.
 
 ### Measurements
 
-My laptop has SMU firmware 46.54.0. The core voltage is SVI2 plane1, and the SoC rail (plane0) is fixed at about 1.09 V. 3.1 GHz @ 1.150 V and 3.5 GHz @ 1.200 V both applied correctly, and stock restored 0.99 V idle. A fixed clock also overrides the Windows power plan's 99% cap.
+These are from my laptop, with SMU firmware 46.54.0. The core voltage is SVI2 plane1, and the SoC rail (plane0) is fixed at about 1.09 V. 3.1 GHz @ 1.150 V and 3.5 GHz @ 1.200 V both applied correctly. Going back to stock restored 0.99 V idle. A fixed clock also overrides the 99% cap of the Windows power plan.
 
 ## Running alongside Clevo Control Center
 
-ClevoFanControl stays in charge of the fans. It reads the fan speeds back every 250 ms, and if Clevo's Fan Speed Setting app, an Fn-key fan toggle or the firmware has changed them, it sets its own speeds again right away. In testing, a forced change lasted about 0.1–0.3 s before ClevoFanControl set it back.
+You can keep Clevo Control Center installed, but ClevoFanControl stays in charge of the fans. It reads the fan speeds back every 250 ms, and if something else changed them, it sets its own again right away. That goes for Clevo's Fan Speed Setting app, the Fn-key fan toggles and the firmware. In testing, a forced change lasted about 0.1–0.3 s.
 
-When Clevo's Fan Speed Setting app is open, the tray menu shows how many times ClevoFanControl has overridden it. To let Clevo's app (or the firmware) control the fans instead, pick **Clevo firmware auto** in the tray menu or exit ClevoFanControl.
+If Clevo's Fan Speed Setting app is open, the tray menu shows how many times it got overridden. If you'd rather let Clevo's app or the firmware control the fans, pick **Clevo firmware auto** in the tray menu or exit ClevoFanControl.
 
 ## Safety behavior
 
-- At or above `emergency_temp` (default 92 °C), both fans run at 100%. The same happens if a sensor reading looks invalid.
-- Fans speed up immediately. They slow down gradually, and only after the temperature has dropped by `hysteresis` degrees.
-- The fans go back to **firmware auto** when you exit, when Windows sleeps or shuts down, when a read fails, and when the app crashes.
-- Run `ClevoFanControl.exe --exit` to stop a running instance cleanly.
-- If the process is force-killed (for example "End task"), the fans stay at the last speed it set. Start the app again and pick **Clevo firmware auto**, or reboot.
+- Both fans go to 100% at or above `emergency_temp` (92 °C by default), or if a sensor reading looks invalid.
+- The fans speed up immediately. They slow down gradually, and only once the temperature has dropped by `hysteresis` degrees.
+- They go back to **firmware auto** when you exit the app, when Windows sleeps or shuts down, when a read fails and when the app crashes.
+- If you force-kill the app (for example with "End task"), the fans stay at the last speed it set. Start it again and pick **Clevo firmware auto**, or reboot. To stop it cleanly, run `ClevoFanControl.exe --exit`.
 
 ## Build
 
@@ -138,8 +137,8 @@ When Clevo's Fan Speed Setting app is open, the tray menu shows how many times C
 powershell -ExecutionPolicy Bypass -File build.ps1
 ```
 
-The build uses the C# compiler that ships with Windows (.NET Framework 4.x), so no SDK is needed.
+It uses the C# compiler that ships with Windows (.NET Framework 4.x), so you don't need an SDK.
 
 ## License
 
-[MIT](LICENSE), except the two PawnIO modules in `vendor/pawnio-modules-0.2.12`. Those come from [namazso/PawnIO.Modules](https://github.com/namazso/PawnIO.Modules) 0.2.12, under [LGPL-2.1](vendor/pawnio-modules-0.2.12/COPYING).
+[MIT](LICENSE), except for the two PawnIO modules in `vendor/pawnio-modules-0.2.12`. Those come from [namazso/PawnIO.Modules](https://github.com/namazso/PawnIO.Modules) 0.2.12 and are under [LGPL-2.1](vendor/pawnio-modules-0.2.12/COPYING).
