@@ -197,8 +197,8 @@ namespace ClevoFanControl
         public int Hysteresis = 3;         // C a temp must fall before the curve steps down
         public int RampDownPerSecond = 4;  // max % the fan may slow per second (ramps up instantly)
         public int MinValidTemp = 15, MaxValidTemp = 110; // outside -> treated as sensor error -> 100%
-        public List<KeyValuePair<int, int>> CpuCurve = ParseCurve("45:25,55:35,65:50,72:65,80:85,87:100");
-        public List<KeyValuePair<int, int>> GpuCurve = ParseCurve("45:25,55:35,65:50,72:65,78:85,84:100");
+        public List<KeyValuePair<int, int>> CpuCurve = ParseCurve("45:25,50:30,55:35,60:42,63:47,65:52,67:60,69:70,71:79,73:86,75:91,77:95,80:100");
+        public List<KeyValuePair<int, int>> GpuCurve = ParseCurve("45:25,50:30,55:35,60:42,63:47,65:52,67:60,69:70,71:79,73:86,75:91,77:95,80:100");
 
         public static List<KeyValuePair<int, int>> ParseCurve(string s)
         {
