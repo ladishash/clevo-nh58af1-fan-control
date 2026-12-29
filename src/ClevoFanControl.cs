@@ -7,8 +7,8 @@
 // Two ways to run:
 //   * Boot service ("ClevoFanControl", runs as LocalService): controls the fans from early boot,
 //     before the sign-in screen. Installed to C:\Program Files\ClevoFanControl by --install-service.
-//   * Tray app: shows temperatures and lets you change mode. If the service is running the tray
-//     only displays; if it isn't, the tray controls the fans itself.
+//   * Tray app and window (MainWindow.cs): show temperatures and change the settings. If the service is
+//     running they only display; if it isn't, the tray controls the fans itself.
 //
 // DCHU / ACPI _DSM commands (UUID 93f224e4-fbdc-4bbf-add6-db71bdc0afad):
 //   0x63  get CPU fan info : byte0 = duty 0-255, byte2 = CPU temp C
@@ -35,7 +35,7 @@ using Diag = System.Diagnostics;
 
 [assembly: System.Reflection.AssemblyTitle("ClevoFanControl")]
 [assembly: System.Reflection.AssemblyProduct("ClevoFanControl")]
-[assembly: System.Reflection.AssemblyVersion("1.1.1.0")]
+[assembly: System.Reflection.AssemblyVersion("1.2.0.0")]
 
 namespace ClevoFanControl
 {
@@ -187,13 +187,14 @@ namespace ClevoFanControl
     }
 
     // ------------------------------------------------------------------ config
-    enum Mode { Curve, Auto, Max }
+    enum Mode { Curve, Auto, Half, Max }
 
     class Config
     {
         public Mode Mode = Mode.Curve;
         public int IntervalMs = 1000;
-        public int EmergencyTemp = 92;     // at/above this, fans go to 100%
+        public const int MinEmergency = 60, MaxEmergency = 105;
+        public int CpuEmergencyTemp = 92, GpuEmergencyTemp = 92; // at/above this, that fan goes to 100%
         public int Hysteresis = 3;         // C a temp must fall before the curve steps down
         public int RampDownPerSecond = 4;  // max % the fan may slow per second (ramps up instantly)
         public int MinValidTemp = 15, MaxValidTemp = 110; // outside -> treated as sensor error -> 100%
@@ -231,7 +232,9 @@ namespace ClevoFanControl
                 {
                     case "mode": c.Mode = (Mode)Enum.Parse(typeof(Mode), v, true); break;
                     case "interval_ms": c.IntervalMs = Clamp(int.Parse(v), 250, 10000); break;
-                    case "emergency_temp": c.EmergencyTemp = Clamp(int.Parse(v), 60, 105); break;
+                    case "emergency_temp": c.CpuEmergencyTemp = c.GpuEmergencyTemp = Clamp(int.Parse(v), MinEmergency, MaxEmergency); break; // before 1.2.0: one for both
+                    case "cpu_emergency_temp": c.CpuEmergencyTemp = Clamp(int.Parse(v), MinEmergency, MaxEmergency); break;
+                    case "gpu_emergency_temp": c.GpuEmergencyTemp = Clamp(int.Parse(v), MinEmergency, MaxEmergency); break;
                     case "hysteresis": c.Hysteresis = Clamp(int.Parse(v), 0, 15); break;
                     case "rampdown_per_second": c.RampDownPerSecond = Clamp(int.Parse(v), 1, 100); break;
                     case "cpu_curve": c.CpuCurve = ParseCurve(v); break;
@@ -247,11 +250,12 @@ namespace ClevoFanControl
         {
             File.WriteAllText(path,
 "# ClevoFanControl settings. Edit and save; changes apply within a second.\r\n" +
-"# mode: curve (this app's fan curve) | auto (Clevo firmware) | max (100%)\r\n" +
+"# mode: curve (this app's fan curve) | auto (Clevo firmware) | half (50%) | max (100%)\r\n" +
 "mode = " + Mode.ToString().ToLowerInvariant() + "\r\n" +
 "interval_ms = " + IntervalMs + "\r\n" +
-"# At or above this temperature (C) both fans go to 100%, whatever the curve says.\r\n" +
-"emergency_temp = " + EmergencyTemp + "\r\n" +
+"# At or above this temperature (C) that fan goes to 100%, whatever the curve says.\r\n" +
+"cpu_emergency_temp = " + CpuEmergencyTemp + "\r\n" +
+"gpu_emergency_temp = " + GpuEmergencyTemp + "\r\n" +
 "# Degrees a temperature must drop before the fan is allowed to slow down.\r\n" +
 "hysteresis = " + Hysteresis + "\r\n" +
 "# Maximum fan % the fan may slow per second. Speeding up is always immediate.\r\n" +
@@ -286,9 +290,9 @@ namespace ClevoFanControl
             return pts[pts.Count - 1].Value;
         }
 
-        public int Next(int temp, List<KeyValuePair<int, int>> curve, Config cfg, double dtSeconds)
+        public int Next(int temp, List<KeyValuePair<int, int>> curve, int emergencyTemp, Config cfg, double dtSeconds)
         {
-            if (temp < cfg.MinValidTemp || temp > cfg.MaxValidTemp || temp >= cfg.EmergencyTemp)
+            if (temp < cfg.MinValidTemp || temp > cfg.MaxValidTemp || temp >= emergencyTemp)
             {
                 current = 100; curveTemp = temp; return 100;
             }
@@ -320,6 +324,8 @@ namespace ClevoFanControl
         public bool ClevoAppRunning;
         public string ConfigError;
 
+        static readonly List<KeyValuePair<int, int>> HalfSpeed = Config.ParseCurve("0:50,100:50"); // a flat curve, so the safety temperature still applies
+
         readonly FanChannel cpu = new FanChannel(), gpu = new FanChannel();
         DateTime lastEval = DateTime.MinValue, lastProcCheck = DateTime.MinValue, lastCfgCheck = DateTime.MinValue, cfgStamp;
         bool firmwareAutoApplied, haveSent;
@@ -338,6 +344,7 @@ namespace ClevoFanControl
             if (s == cfgStamp) return false;
             cfgStamp = s;
             try { Cfg = Config.Load(); ConfigError = null; Reset(); return true; }
+            catch (IOException) { cfgStamp = DateTime.MinValue; return false; } // still being written: try again in a second
             catch (Exception ex) { ConfigError = ex.Message; return false; }
         }
 
@@ -375,8 +382,8 @@ namespace ClevoFanControl
                 double dt = lastEval == DateTime.MinValue ? 1 : Math.Max(0.05, Math.Min(5, (now - lastEval).TotalSeconds));
                 lastEval = now;
                 firmwareAutoApplied = false;
-                int c = Cfg.Mode == Mode.Max ? 100 : cpu.Next(Last.CpuTemp, Cfg.CpuCurve, Cfg, dt);
-                int g = Cfg.Mode == Mode.Max ? 100 : gpu.Next(Last.GpuTemp, Cfg.GpuCurve, Cfg, dt);
+                int c = Cfg.Mode == Mode.Max ? 100 : cpu.Next(Last.CpuTemp, Cfg.Mode == Mode.Half ? HalfSpeed : Cfg.CpuCurve, Cfg.CpuEmergencyTemp, Cfg, dt);
+                int g = Cfg.Mode == Mode.Max ? 100 : gpu.Next(Last.GpuTemp, Cfg.Mode == Mode.Half ? HalfSpeed : Cfg.GpuCurve, Cfg.GpuEmergencyTemp, Cfg, dt);
                 sentCpuRaw = Dchu.PctToRaw(c); sentGpuRaw = Dchu.PctToRaw(g);
                 Dchu.SetDutyRaw(sentCpuRaw, sentGpuRaw); // re-sent every evaluation, so missed changes are corrected too
                 haveSent = true;
@@ -638,9 +645,11 @@ namespace ClevoFanControl
         CpuTray cpuTray;
         readonly NotifyIcon tray = new NotifyIcon();
         readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer();
-        ToolStripMenuItem miCurve, miAuto, miMax, miStartup, miStatus, miService, miServiceAction, miSetup;
+        ToolStripMenuItem miCurve, miAuto, miHalf, miMax, miCpu, miStartup, miStatus, miService, miServiceAction, miSetup;
         DateTime lastTrayUpdate = DateTime.MinValue, lastSvcCheck = DateTime.MinValue;
-        bool suspended, serviceRunning, serviceInstalled;
+        bool suspended, serviceRunning, serviceInstalled, startsWithWindows;
+        MainWindow window;
+        int maxCpu, maxGpu;
         IntPtr iconHandle = IntPtr.Zero;
 
         const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
@@ -648,39 +657,45 @@ namespace ClevoFanControl
 
         [DllImport("user32.dll")] static extern bool DestroyIcon(IntPtr h);
 
-        public TrayApp()
+        public TrayApp(bool openWindow)
         {
             ctl = new FanController(LoadConfigOrDefault());
             MigrateRunKey();
+            startsWithWindows = Startup.Refresh(Application.ExecutablePath);
 
             var menu = new ContextMenuStrip();
+            var miOpen = new ToolStripMenuItem("Open window", null, delegate { OpenWindow(); });
+            miOpen.Font = new Font(miOpen.Font, FontStyle.Bold); // what a click on the icon does
+            menu.Items.Add(miOpen);
+            menu.Items.Add(new ToolStripSeparator());
             miStatus = new ToolStripMenuItem("...") { Enabled = false };
             miService = new ToolStripMenuItem("...") { Enabled = false };
             menu.Items.Add(miStatus);
             menu.Items.Add(miService);
             menu.Items.Add(new ToolStripSeparator());
-            miCurve = new ToolStripMenuItem("Custom fan curve", null, delegate { SetMode(Mode.Curve); });
-            miAuto = new ToolStripMenuItem("Clevo firmware auto", null, delegate { SetMode(Mode.Auto); });
-            miMax = new ToolStripMenuItem("Max (100%)", null, delegate { SetMode(Mode.Max); });
-            menu.Items.AddRange(new ToolStripItem[] { miCurve, miAuto, miMax, new ToolStripSeparator() });
+            miCurve = new ToolStripMenuItem("Custom curve", null, delegate { SetMode(Mode.Curve); });
+            miAuto = new ToolStripMenuItem("Clevo default", null, delegate { SetMode(Mode.Auto); });
+            miHalf = new ToolStripMenuItem("50% speed", null, delegate { SetMode(Mode.Half); });
+            miMax = new ToolStripMenuItem("Maximum", null, delegate { SetMode(Mode.Max); });
+            menu.Items.AddRange(new ToolStripItem[] { miCurve, miAuto, miHalf, miMax, new ToolStripSeparator() });
             cpuTray = new CpuTray(() => ctl.Last.CpuTemp,
                 msg => tray.ShowBalloonTip(6000, "ClevoFanControl", msg, ToolTipIcon.Warning));
-            menu.Items.Add(cpuTray.Build());
+            menu.Items.Add(miCpu = cpuTray.Build());
             menu.Items.Add(new ToolStripSeparator());
-            menu.Items.Add("Edit settings...", null, delegate { try { Diag.Process.Start("notepad.exe", "\"" + Paths.ConfigFile + "\""); } catch { } });
+            menu.Items.Add("Edit settings file...", null, delegate { try { Diag.Process.Start("notepad.exe", "\"" + Paths.ConfigFile + "\""); } catch { } });
             menu.Items.Add("Reload settings", null, delegate { ctl.Cfg = LoadConfigOrDefault(); ctl.Reset(); ctl.MarkConfigSaved(); UpdateMenu(); Tick(); });
-            miStartup = new ToolStripMenuItem("Start tray with Windows", null, delegate { ToggleStartup(); });
+            miStartup = new ToolStripMenuItem("Start with Windows", null, delegate { ToggleStartup(); });
             menu.Items.Add(miStartup);
             miServiceAction = new ToolStripMenuItem("...", null, delegate { ToggleService(); });
             menu.Items.Add(miServiceAction);
             miSetup = new ToolStripMenuItem("Install missing parts (admin)...", null, delegate { RunSetup(); });
             menu.Items.Add(miSetup);
             menu.Items.Add(new ToolStripSeparator());
-            menu.Items.Add("Exit tray", null, delegate { ExitThread(); });
+            menu.Items.Add("Exit", null, delegate { ExitThread(); });
 
             tray.ContextMenuStrip = menu;
             tray.Visible = true;
-            tray.DoubleClick += delegate { tray.ShowBalloonTip(4000, "ClevoFanControl", miStatus.Text + "\n" + miService.Text, ToolTipIcon.Info); };
+            tray.MouseClick += (o, e) => { if (e.Button == MouseButtons.Left) OpenWindow(); };
 
             SystemEvents.PowerModeChanged += OnPower;
             SystemEvents.SessionEnding += delegate { if (LocalControl) Dchu.SetAuto(); };
@@ -690,11 +705,40 @@ namespace ClevoFanControl
             timer.Tick += delegate
             {
                 if (Program.ExitSignal.WaitOne(0)) { ExitThread(); return; }
+                if (Program.ShowSignal.WaitOne(0)) OpenWindow();
                 Tick();
             };
             timer.Interval = FanController.GuardMs;
             timer.Start();
             Tick();
+            if (openWindow) OpenWindow();
+        }
+
+        void OpenWindow()
+        {
+            if (window == null)
+            {
+                window = new MainWindow(new WindowActions
+                {
+                    Change = ChangeConfig,
+                    ToggleStartup = ToggleStartup,
+                    ShowCpuMenu = b => miCpu.DropDown.Show(b, new Point(0, b.Height)),
+                    ShowMenu = b => tray.ContextMenuStrip.Show(b, new Point(0, b.Height)),
+                    Exit = ExitThread,
+                });
+            }
+            UpdateMenu();
+            UpdateWindow();
+            window.Open();
+        }
+
+        void UpdateWindow()
+        {
+            if (window == null) return;
+            window.ShowReading(ctl.Last, maxCpu, maxGpu);
+            if (ctl.ConfigError != null) window.ShowStatus("Settings file error, still using the previous settings: " + ctl.ConfigError, true);
+            else window.ShowStatus(serviceRunning ? "The boot service controls the fans. They keep running on these settings when you close this window."
+                                 : "The tray controls the fans. They keep running on these settings when you close this window, but not after Exit.", false);
         }
 
         Config LoadConfigOrDefault()
@@ -707,9 +751,11 @@ namespace ClevoFanControl
             }
         }
 
-        void SetMode(Mode m)
+        void SetMode(Mode m) { ChangeConfig(c => c.Mode = m); }
+
+        void ChangeConfig(Action<Config> change)
         {
-            ctl.Cfg.Mode = m;
+            change(ctl.Cfg);
             try { ctl.Cfg.Save(); ctl.MarkConfigSaved(); }
             catch (Exception ex) { MessageBox.Show("Could not save settings:\n\n" + ex.Message, "ClevoFanControl"); }
             ctl.Reset();
@@ -721,8 +767,10 @@ namespace ClevoFanControl
         {
             miCurve.Checked = ctl.Cfg.Mode == Mode.Curve;
             miAuto.Checked = ctl.Cfg.Mode == Mode.Auto;
+            miHalf.Checked = ctl.Cfg.Mode == Mode.Half;
             miMax.Checked = ctl.Cfg.Mode == Mode.Max;
-            miStartup.Checked = Startup.IsEnabled();
+            miStartup.Checked = startsWithWindows;
+            if (window != null) window.ShowConfig(ctl.Cfg, startsWithWindows);
             miService.Text = serviceRunning ? "Boot service: running (fans controlled from boot)"
                            : serviceInstalled ? "Boot service: installed but stopped (tray is controlling)"
                            : "Boot service: not installed (fans controlled only after sign-in)";
@@ -761,6 +809,8 @@ namespace ClevoFanControl
                     LocalControl = true;
                     ctl.Tick(now);
                 }
+                maxCpu = Math.Max(maxCpu, ctl.Last.CpuTemp); maxGpu = Math.Max(maxGpu, ctl.Last.GpuTemp);
+                if (window != null && window.Visible) UpdateWindow();
                 if ((now - lastTrayUpdate).TotalMilliseconds >= 1000)
                 {
                     lastTrayUpdate = now;
@@ -770,6 +820,7 @@ namespace ClevoFanControl
             catch (Exception ex)
             {
                 tray.Text = Trim63("ClevoFanControl error: " + ex.Message);
+                if (window != null) window.ShowStatus("Error: " + ex.Message, true);
                 if (LocalControl) ctl.ReleaseToFirmware(); // never leave the fans stuck on a fixed duty
             }
         }
@@ -777,7 +828,7 @@ namespace ClevoFanControl
         void UpdateTray()
         {
             var cfg = ctl.Cfg; var last = ctl.Last;
-            string modeTxt = cfg.Mode == Mode.Curve ? "curve" : cfg.Mode == Mode.Auto ? "firmware auto" : "max";
+            string modeTxt = cfg.Mode == Mode.Curve ? "curve" : cfg.Mode == Mode.Auto ? "Clevo default" : cfg.Mode == Mode.Half ? "50%" : "max";
             string who = serviceRunning ? "service" : "tray";
             miStatus.Text = string.Format("CPU {0}°C  fan {1}%  |  GPU {2}°C  fan {3}%   [{4}, {5}]",
                 last.CpuTemp, Dchu.RawToPct(last.CpuDuty), last.GpuTemp, Dchu.RawToPct(last.GpuDuty), modeTxt, who);
@@ -821,6 +872,7 @@ namespace ClevoFanControl
         {
             try { if (Startup.IsEnabled()) Startup.Disable(); else Startup.Enable(Application.ExecutablePath); }
             catch (Exception ex) { MessageBox.Show("Could not change startup:\n\n" + ex.Message, "ClevoFanControl", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
+            startsWithWindows = Startup.IsEnabled();
             UpdateMenu();
         }
 
@@ -885,6 +937,7 @@ namespace ClevoFanControl
         {
             timer.Stop();
             if (LocalControl) Dchu.SetAuto();
+            if (window != null) window.Dispose();
             tray.Visible = false;
             tray.Dispose();
             if (iconHandle != IntPtr.Zero) DestroyIcon(iconHandle);
@@ -898,6 +951,7 @@ namespace ClevoFanControl
     static class Startup
     {
         public const string TaskName = "ClevoFanControl";
+        public const string TrayArg = "--tray"; // start in the tray, without opening the window
 
         static int Schtasks(string args, out string output)
         {
@@ -918,6 +972,21 @@ namespace ClevoFanControl
         {
             string o;
             try { return Schtasks("/Query /TN \"" + TaskName + "\"", out o) == 0; } catch { return false; }
+        }
+
+        /// <summary>
+        /// Tasks made before 1.2.0 start the app without --tray, which would open the window at every sign-in.
+        /// Returns whether the task exists.
+        /// </summary>
+        public static bool Refresh(string exe)
+        {
+            string xml;
+            try { if (Schtasks("/Query /TN \"" + TaskName + "\" /XML", out xml) != 0) return false; } catch { return false; }
+            // Only this exe's own task: a second copy must not take over the installed one's.
+            string cmd = "<Command>" + System.Security.SecurityElement.Escape(exe) + "</Command>";
+            if (xml.IndexOf(cmd, StringComparison.OrdinalIgnoreCase) >= 0 && xml.IndexOf(TrayArg, StringComparison.Ordinal) < 0)
+                try { Enable(exe); } catch { }
+            return true;
         }
 
         public static void Enable(string exe)
@@ -946,7 +1015,7 @@ namespace ClevoFanControl
 "    <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>\r\n" +
 "    <Priority>4</Priority>\r\n" +
 "  </Settings>\r\n" +
-"  <Actions Context=\"Author\"><Exec><Command>" + x(exe) + "</Command><WorkingDirectory>" + x(Path.GetDirectoryName(exe)) + "</WorkingDirectory></Exec></Actions>\r\n" +
+"  <Actions Context=\"Author\"><Exec><Command>" + x(exe) + "</Command><Arguments>" + TrayArg + "</Arguments><WorkingDirectory>" + x(Path.GetDirectoryName(exe)) + "</WorkingDirectory></Exec></Actions>\r\n" +
 "</Task>\r\n";
             string tmp = Path.Combine(Path.GetTempPath(), "ClevoFanControl-task.xml");
             File.WriteAllText(tmp, xml, System.Text.Encoding.Unicode);
@@ -969,7 +1038,10 @@ namespace ClevoFanControl
     // ------------------------------------------------------------------ entry point
     static class Program
     {
-        public static EventWaitHandle ExitSignal;
+        const string ShowSignalName = @"Local\ClevoFanControl.Show";
+        public static EventWaitHandle ExitSignal, ShowSignal;
+
+        [DllImport("user32.dll")] static extern bool AllowSetForegroundWindow(int pid);
 
         static int AdminAction(Action a, string what)
         {
@@ -1025,7 +1097,15 @@ namespace ClevoFanControl
                 bool owned;
                 try { owned = mutex.WaitOne(has("--takeover") ? 10000 : 0); }
                 catch (AbandonedMutexException) { owned = true; }
-                if (!owned) { MessageBox.Show("ClevoFanControl is already running (check the tray).", "ClevoFanControl"); return 0; }
+                if (!owned)
+                {
+                    // Already running: have it open its window (versions before 1.2.0 don't have one).
+                    EventWaitHandle show;
+                    if (EventWaitHandle.TryOpenExisting(ShowSignalName, out show)) { AllowSetForegroundWindow(-1); show.Set(); show.Dispose(); }
+                    else MessageBox.Show("ClevoFanControl is already running (check the tray).", "ClevoFanControl");
+                    return 0;
+                }
+                ShowSignal = new EventWaitHandle(false, EventResetMode.AutoReset, ShowSignalName);
 
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
@@ -1040,7 +1120,7 @@ namespace ClevoFanControl
                 }
                 try { Dchu.Init(); }
                 catch (Exception ex) { MessageBox.Show(ex.Message, "ClevoFanControl", MessageBoxButtons.OK, MessageBoxIcon.Error); return 1; }
-                Application.Run(new TrayApp());
+                Application.Run(new TrayApp(!has(Startup.TrayArg)));
                 if (TrayApp.LocalControl) Dchu.SetAuto();
                 try { mutex.ReleaseMutex(); } catch { }
             }

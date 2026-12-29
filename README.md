@@ -2,7 +2,7 @@
 
 This is a small Windows tray app for the **Clevo NH58AF1** laptop (NH5xAx board). It reads the CPU and GPU temperatures and runs the fans on a curve you set yourself. If you have the Ryzen 9 3900, you can also give the CPU a fixed clock and voltage.
 
-![The tray menu, showing the CPU and GPU temperatures, fan speeds and fan modes](docs/tray-menu.png)
+![The window, with the CPU and GPU temperatures, fan speeds, profiles and the fan curve](docs/window.png)
 
 > **Only for the Clevo NH58AF1.** I've only tested it on that one laptop. Other Clevo models may use different fan commands, so don't assume it works there. This is an unofficial project, not connected to Clevo. Changing fan speeds, CPU clock or voltage is at your own risk.
 
@@ -39,7 +39,7 @@ If you clicked **Not now**, you can still run setup later with **Install missing
 
 The app isn't code-signed, so Windows may warn you about an unknown publisher. You can also [build it yourself](#build).
 
-To uninstall it, pick **Remove boot service (admin)...**, turn off **Start tray with Windows**, exit the tray and delete the folder. The service leaves its own copy and your settings in `C:\Program Files\ClevoFanControl` and `C:\ProgramData\ClevoFanControl`, so delete those too. PawnIO is listed separately in Windows' installed apps.
+To uninstall it, pick **Remove boot service (admin)...**, turn off **Start with Windows**, exit the app and delete the folder. The service leaves its own copy and your settings in `C:\Program Files\ClevoFanControl` and `C:\ProgramData\ClevoFanControl`, so delete those too. PawnIO is listed separately in Windows' installed apps.
 
 ### After resetting Windows
 
@@ -62,23 +62,40 @@ You only need administrator rights for the setup, not to control the fans.
 
 ## Use
 
-The tray icon shows whichever is hotter, the CPU or the GPU. It's green below 70 °C, orange from 70 °C and red from 85 °C. Right-click it to choose between **Custom fan curve**, **Clevo firmware auto** and **Max (100%)**.
+The tray icon shows whichever is hotter, the CPU or the GPU. It's green below 70 °C, orange from 70 °C and red from 85 °C. Click it to open the window, or open `ClevoFanControl.exe` again. Closing the window doesn't stop anything, because the app stays in the tray. **Exit** closes the tray icon too.
+
+At the top you see the temperatures, the highest ones since the app started, and the fan speeds. Below that you pick a profile:
+
+- **Custom curve:** the fans follow your own curve.
+- **Clevo default:** Clevo's firmware controls the fans.
+- **50% speed:** both fans stay at 50%, but still go to 100% at the safety temperature.
+- **Maximum:** both fans at 100%.
+
+### Fan curve
+
+The CPU and GPU each have their own curve. Drag a point to move it, double-click to add one and right-click a point to remove it. You can also pick a point with the left and right arrow keys and change its speed with up and down. Changes apply within about a second of letting go.
+
+A curve can't slow a fan down as it gets hotter, so if you drag a point past its neighbours, they move along. The thin black line shows the temperature right now. From the red line (the safety temperature) the fan always runs at 100%.
+
+The settings are in `C:\ProgramData\ClevoFanControl\fancurve.ini`, or in the `fancurve.ini` next to the app if you never installed the service. You can edit that file by hand too, with **More > Edit settings file...**. A curve there is a list of `temperature:percent` points.
+
+### Service and tray
+
+**More** in the window opens the same menu as a right-click on the tray icon.
 
 The boot service (`ClevoFanControl` in Services) is what controls the fans early in boot, before you even get to the sign-in screen. While it's running, the tray only shows the temperatures and changes settings. If it isn't, the tray controls the fans itself. The service runs as LocalSystem from `C:\Program Files\ClevoFanControl`, which only admins can change, and you can add or remove it with **Install/Remove boot service (admin)...** in the tray menu.
 
-To change the curve, pick **Edit settings...** in the tray menu. That opens `C:\ProgramData\ClevoFanControl\fancurve.ini`, or the `fancurve.ini` next to the app if you never installed the service. A curve is a list of `temperature:percent` points, and the app fills in the speeds between them. Changes apply within a second.
-
 If you want to know what the service is doing, look in `C:\ProgramData\ClevoFanControl\service.log`. It even says how many seconds after boot it took over the fans.
 
-**Start tray with Windows** makes a Task Scheduler logon task called `ClevoFanControl`, which starts the tray as soon as you sign in.
+**Start with Windows** makes a Task Scheduler logon task called `ClevoFanControl`, which starts the app in the tray as soon as you sign in.
 
-If you rebuild the app, run **Install boot service** again so the copy in Program Files gets updated.
+If you rebuild the app or download a new version, run `ClevoFanControl.exe --exit` to close the old one. Then run `ClevoFanControl.exe --install-service` with the new exe, from a terminal opened as administrator, and open the app again. That updates the copy in Program Files.
 
 ## CPU clock and voltage
 
 ![The CPU clock and voltage menu, with the running setting at the top](docs/cpu-menu.png)
 
-Under **CPU clock & voltage** in the tray menu, you can set one clock for all cores and a fixed core voltage on the Ryzen 9 3900 (Zen 2 "Matisse"). You can choose:
+Under **CPU clock & voltage** in the window or the tray menu, you can set one clock for all cores and a fixed core voltage on the Ryzen 9 3900 (Zen 2 "Matisse"). You can choose:
 
 - **Stock (AMD default)**
 - **Cool:** 3.1 GHz @ 1.000 V
@@ -122,14 +139,14 @@ These are from my laptop, with SMU firmware 46.54.0. The core voltage is SVI2 pl
 
 You can keep Clevo Control Center installed, but ClevoFanControl stays in charge of the fans. It reads the fan speeds back every 250 ms, and if something else changed them, it sets its own again right away. That goes for Clevo's Fan Speed Setting app, the Fn-key fan toggles and the firmware. In testing, a forced change lasted about 0.1–0.3 s.
 
-If Clevo's Fan Speed Setting app is open, the tray menu shows how many times it got overridden. If you'd rather let Clevo's app or the firmware control the fans, pick **Clevo firmware auto** in the tray menu or exit ClevoFanControl.
+If Clevo's Fan Speed Setting app is open, the tray menu shows how many times it got overridden. If you'd rather let Clevo's app or the firmware control the fans, pick **Clevo default** or exit ClevoFanControl.
 
 ## Safety behavior
 
-- Both fans go to 100% at or above `emergency_temp` (92 °C by default), or if a sensor reading looks invalid.
+- With **Custom curve** and **50% speed**, a fan goes to 100% at or above its safety temperature (92 °C by default), or if its sensor reading looks invalid.
 - The fans speed up immediately. They slow down gradually, and only once the temperature has dropped by `hysteresis` degrees.
 - They go back to **firmware auto** when you exit the app, when Windows sleeps or shuts down, when a read fails and when the app crashes.
-- If you force-kill the app (for example with "End task"), the fans stay at the last speed it set. Start it again and pick **Clevo firmware auto**, or reboot. To stop it cleanly, run `ClevoFanControl.exe --exit`.
+- If you force-kill the app (for example with "End task"), the fans stay at the last speed it set. Start it again and pick **Clevo default**, or reboot. To stop it cleanly, run `ClevoFanControl.exe --exit`.
 
 ## Build
 
