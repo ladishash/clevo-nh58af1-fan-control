@@ -36,13 +36,34 @@ namespace ClevoFanControl
         static Version Short(Version v) { return new Version(v.Major, v.Minor, Math.Max(0, v.Build)); }
 
         // -------------------------------------------------------------- GitHub
-        static byte[] Download(string url)
+        static HttpWebRequest Request(string url)
         {
             ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
             var req = (HttpWebRequest)WebRequest.Create(url);
             req.UserAgent = "ClevoFanControl"; // GitHub refuses requests without one
             req.Timeout = req.ReadWriteTimeout = 20000;
-            using (var resp = req.GetResponse())
+            return req;
+        }
+
+        static WebResponse Send(HttpWebRequest req)
+        {
+            try { return req.GetResponse(); }
+            catch (WebException ex)
+            {
+                var r = ex.Response as HttpWebResponse;
+                if (r == null || r.Headers["X-RateLimit-Remaining"] != "0") throw;
+                long reset;
+                double min = 60;
+                if (long.TryParse(r.Headers["X-RateLimit-Reset"], out reset))
+                    min = (new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc).AddSeconds(reset) - DateTime.UtcNow).TotalMinutes;
+                throw new Exception("GitHub only allows a limited number of lookups per hour from one internet connection, and they are used up. Try again in about " +
+                                    Math.Max(1, (int)Math.Ceiling(min)) + " min.");
+            }
+        }
+
+        static byte[] Download(string url)
+        {
+            using (var resp = Send(Request(url)))
             using (var from = resp.GetResponseStream())
             using (var to = new MemoryStream())
             {
@@ -56,7 +77,28 @@ namespace ClevoFanControl
             }
         }
 
-        /// <summary>The latest published release (no drafts or pre-releases).</summary>
+        /// <summary>
+        /// Only the version of the latest release, from where GitHub's "latest" link points (.../releases/tag/v1.2.0).
+        /// Unlike the API this isn't limited to 60 lookups per hour, which everyone behind the same address shares.
+        /// </summary>
+        public static Version LatestVersion()
+        {
+            var req = Request("https://github.com/" + Repo + "/releases/latest");
+            req.Method = "HEAD";
+            req.AllowAutoRedirect = false;
+            using (var resp = Send(req)) return VersionFromLink(resp.Headers["Location"]);
+        }
+
+        public static Version VersionFromLink(string link)
+        {
+            const string tag = "/releases/tag/";
+            int at = (link ?? "").IndexOf(tag, StringComparison.OrdinalIgnoreCase);
+            Version v;
+            if (at < 0 || !Version.TryParse(link.Substring(at + tag.Length).TrimStart('v', 'V'), out v)) throw new Exception("GitHub didn't say which release is the latest.");
+            return Short(v);
+        }
+
+        /// <summary>The latest published release (no drafts or pre-releases), with its download and SHA-256.</summary>
         public static Release Latest()
         {
             return Parse(System.Text.Encoding.UTF8.GetString(Download("https://api.github.com/repos/" + Repo + "/releases/latest")));
@@ -177,7 +219,7 @@ namespace ClevoFanControl
     {
         static readonly TimeSpan Every = TimeSpan.FromHours(6), RetryAfter = TimeSpan.FromMinutes(30);
 
-        class Result { public Release Latest; public string Error; }
+        class Result { public Version Latest; public string Error; }
 
         volatile Result result;
         volatile bool busy;
@@ -188,7 +230,7 @@ namespace ClevoFanControl
 
         public Version Available
         {
-            get { var r = result; return r != null && r.Latest != null && r.Latest.Version > Updater.Current ? r.Latest.Version : null; }
+            get { var r = result; return r != null && r.Latest != null && r.Latest > Updater.Current ? r.Latest : null; }
         }
 
         public string Text
@@ -213,7 +255,7 @@ namespace ClevoFanControl
             next = DateTime.UtcNow + Every;
             new Thread(() =>
             {
-                try { result = new Result { Latest = Updater.Latest() }; }
+                try { result = new Result { Latest = Updater.LatestVersion() }; }
                 catch (Exception ex)
                 {
                     var last = result;
