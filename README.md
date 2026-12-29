@@ -77,34 +77,45 @@ The CPU and GPU each have their own curve. Drag a point to move it, double-click
 
 A curve can't slow a fan down as it gets hotter, so if you drag a point past its neighbours, they move along. The thin black line shows the temperature right now. From the red line (the safety temperature) the fan always runs at 100%.
 
-The settings are in `C:\ProgramData\ClevoFanControl\fancurve.ini`, or in the `fancurve.ini` next to the app if you never installed the service. You can edit that file by hand too, with **More > Edit settings file...**. A curve there is a list of `temperature:percent` points.
+The settings are in `C:\ProgramData\ClevoFanControl\fancurve.ini`, or in the `fancurve.ini` next to the app if you never installed the service. You can edit that file by hand too, with **Settings > Open in Notepad**. A curve there is a list of `temperature:percent` points.
 
 ### Service and tray
 
-**More** in the window opens the same menu as a right-click on the tray icon.
+**Settings** in the window shows whether the boot service and the drivers are installed. You can also right-click the tray icon for a menu with the same options.
 
-The boot service (`ClevoFanControl` in Services) is what controls the fans early in boot, before you even get to the sign-in screen. While it's running, the tray only shows the temperatures and changes settings. If it isn't, the tray controls the fans itself. The service runs as LocalSystem from `C:\Program Files\ClevoFanControl`, which only admins can change, and you can add or remove it with **Install/Remove boot service (admin)...** in the tray menu.
+The boot service (`ClevoFanControl` in Services) is what controls the fans early in boot, before you even get to the sign-in screen. While it's running, the tray only shows the temperatures and changes settings. If it isn't, the tray controls the fans itself. The service runs as LocalSystem from `C:\Program Files\ClevoFanControl`, which only admins can change, and you can add or remove it under **Settings**.
 
 If you want to know what the service is doing, look in `C:\ProgramData\ClevoFanControl\service.log`. It even says how many seconds after boot it took over the fans.
 
 **Start with Windows** makes a Task Scheduler logon task called `ClevoFanControl`, which starts the app in the tray as soon as you sign in.
 
-If you rebuild the app or download a new version, run `ClevoFanControl.exe --exit` to close the old one. Then run `ClevoFanControl.exe --install-service` with the new exe, from a terminal opened as administrator, and open the app again. That updates the copy in Program Files.
+### Updates
+
+When there's a new release, the window shows **Update available** with an **Update** button. It downloads the release from this repo, checks it against the SHA-256 that GitHub lists, installs it and opens the new version. Your settings stay the same. Windows asks for permission if you use the boot service.
+
+The app asks GitHub for the latest version shortly after it starts and then every 6 hours. It doesn't send anything about you or your laptop, and it never installs an update by itself. You can also check yourself under **Settings**.
+
+Versions before 1.2.0 don't have the button. To update one of those, or to install a version you built yourself, open a terminal as administrator in the folder with the new exe and run:
+
+```powershell
+.\ClevoFanControl.exe --exit
+.\ClevoFanControl.exe --install-service
+```
+
+Then open the app again. That updates the copy in Program Files.
 
 ## CPU clock and voltage
 
-![The CPU clock and voltage menu, with the running setting at the top](docs/cpu-menu.png)
+![The CPU clock and voltage window, with the running setting at the top](docs/cpu-window.png)
 
-Under **CPU clock & voltage** in the window or the tray menu, you can set one clock for all cores and a fixed core voltage on the Ryzen 9 3900 (Zen 2 "Matisse"). You can choose:
+The **CPU clock & voltage** button opens a window where you can set one clock for all cores and a fixed core voltage on the Ryzen 9 3900 (Zen 2 "Matisse"). You can choose:
 
 - **Stock (AMD default)**
 - **Cool:** 3.1 GHz @ 1.000 V
 - **Balanced:** 3.6 GHz @ 1.125 V
-- **Custom...**
+- **Custom:** type a clock and a voltage, then click **Apply custom**
 
 Treat the presets as a starting point. Every chip is different, so stress-test a setting before you rely on it. Don't just copy the one in the picture either, because it's tuned for my laptop.
-
-![The custom dialog, with fields for the clock in MHz and the voltage in mV](docs/custom-cpu.png)
 
 The boot service sends the CPU the same SMU mailbox commands that ZenStates uses (`EnableOcMode`, `SetOverclockFrequencyAllCores`, `SetOverclockCpuVid`, `DisableOcMode`). They go through the signed [PawnIO](https://pawnio.eu) driver and its RyzenSMU module, which is built into the exe (LGPL-2.1, from PawnIO.Modules 0.2.12). It doesn't use WinRing0 or inpoutx64. PawnIO only accepts SYSTEM and Administrators, so that's why the service runs as LocalSystem. The tray only writes what you asked for to `C:\ProgramData\ClevoFanControl\cpu.ini`.
 
@@ -114,9 +125,9 @@ You can go from 2000 to 4200 MHz and from 900 to 1300 mV, in steps of 6.25 mV. O
 
 Before the service changes anything, it writes "a custom setting is active" to disk. If Windows then crashes, freezes or gets forced off, the next boot marks that setting as failed. You can try it again by choosing it from the menu.
 
-A setting only gets applied right away at boot once it has run for 10 minutes without problems or passed the 10-minute stress test (**Stress-test current setting**). If it hasn't, it waits until 60 s after boot. While a setting waits, or after it crashed, the service runs the closest one that's proven: the lowest proven voltage at the same clock, or else the most recently proven setting at a lower clock. If you don't have a proven one yet, you get AMD stock.
+A setting only gets applied right away at boot once it has run for 10 minutes without problems or passed the 10-minute stress test (**Stress-test**). If it hasn't, it waits until 60 s after boot. While a setting waits, or after it crashed, the service runs the closest one that's proven: the lowest proven voltage at the same clock, or else the most recently proven setting at a lower clock. If you don't have a proven one yet, you get AMD stock.
 
-On battery the CPU runs at AMD stock, unless you choose something else in the **On battery** submenu (3.0 GHz at most). Stopping the service puts the CPU back on stock. So does a restart, until the service applies your setting again.
+On battery the CPU runs at AMD stock, unless you choose something else under **On battery** (3.0 GHz at most). Stopping the service puts the CPU back on stock. So does a restart, until the service applies your setting again.
 
 The tray and the service use the same settings files. If a file is busy, that never changes your CPU setting or marks it failed. Only CPU (SMU) errors do.
 
@@ -126,7 +137,7 @@ A custom setting turns off AMD's own heat and power limits, so the service keeps
 
 - If the CPU stays at or above `guard_trip_c` (92 °C) for 5 s, or hits 97 °C, the service switches to AMD stock and shows a tray notification. It does the same if it gets no temperature reading for 30 s.
 - You get your setting back once the CPU has stayed at or below `guard_resume_c` (75 °C) for 60 s. If it trips again within 15 minutes, that wait doubles, up to 10 min.
-- Nothing overrides a trip, not even choosing a setting in the menu.
+- Nothing overrides a trip, not even choosing another setting.
 - You can change both temperatures in `cpu.ini`. The trip point can be 60–95 °C, and the release point has to be at least 5 °C lower.
 
 Heat never marks a setting as failed. If a stress test stops because the guard tripped or the CPU reached 95 °C, you get "too hot", which doesn't tell you if the setting is stable. A setting only fails the test on calculation errors and WHEA hardware errors.

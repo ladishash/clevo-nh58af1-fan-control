@@ -25,12 +25,37 @@ namespace ClevoFanControl
         }
     }
 
+    static class Ui
+    {
+        public static Label MakeLabel(string text, int x, int y, int w, bool bold)
+        {
+            var l = new Label { Text = text, Bounds = new Rectangle(x, y, w, 18), ForeColor = bold ? Theme.Text : Theme.Muted, UseMnemonic = false, AutoEllipsis = true };
+            if (bold) l.Font = new Font("Segoe UI Semibold", 9f);
+            return l;
+        }
+
+        public static void Flatten(ButtonBase b)
+        {
+            b.FlatStyle = FlatStyle.Flat;
+            b.BackColor = Theme.Card;
+            b.FlatAppearance.BorderColor = Theme.Border;
+            b.FlatAppearance.MouseOverBackColor = Color.FromArgb(236, 241, 247);
+            b.FlatAppearance.MouseDownBackColor = Theme.Selected;
+        }
+
+        public static Button MakeButton(string text, int x, int y, int w)
+        {
+            var b = new Button { Text = text, Bounds = new Rectangle(x, y, w, 28) };
+            Flatten(b);
+            return b;
+        }
+    }
+
     /// <summary>What the window can ask the tray app to do.</summary>
     class WindowActions
     {
         public Action<Action<Config>> Change;
-        public Action ToggleStartup, Exit;
-        public Action<Control> ShowCpuMenu, ShowMenu;
+        public Action ToggleStartup, Exit, OpenCpu, OpenSettings, Update;
     }
 
     class MainWindow : Form
@@ -43,11 +68,12 @@ namespace ClevoFanControl
         readonly CurveEditor editor;
         readonly NumericUpDown cpuSafety, gpuSafety;
         readonly CheckBox onTop, startup;
-        readonly Label hint, status;
+        readonly Label hint, status, updateText;
+        readonly Button update;
         readonly ToolTip tips = new ToolTip();
         Config cfg = new Config();
         Reading last;
-        bool loading;
+        bool loading, updateOn;
 
         public MainWindow(WindowActions actions)
         {
@@ -70,7 +96,7 @@ namespace ClevoFanControl
 
             // Profiles
             var profileCard = new CardPanel { Bounds = new Rectangle(14, 140, 652, 52) };
-            profileCard.Controls.Add(MakeLabel("Profile", 14, 17, 60, true));
+            profileCard.Controls.Add(Ui.MakeLabel("Profile", 14, 17, 60, true));
             AddProfile(profileCard, Mode.Curve, "Custom curve", 80, "The fans follow the curve below");
             AddProfile(profileCard, Mode.Auto, "Clevo default", 221, "Clevo's firmware controls the fans");
             AddProfile(profileCard, Mode.Half, "50% speed", 362, "Both fans at 50%, and 100% at the safety temperature");
@@ -79,12 +105,12 @@ namespace ClevoFanControl
 
             // Fan curve
             var curveCard = new CardPanel { Bounds = new Rectangle(14, 202, 652, 352) };
-            curveCard.Controls.Add(MakeLabel("Fan curve", 14, 16, 72, true));
+            curveCard.Controls.Add(Ui.MakeLabel("Fan curve", 14, 16, 72, true));
             tabCpu = MakeToggle("CPU", 90, 10, 64, Theme.Cpu);
             tabGpu = MakeToggle("GPU", 158, 10, 64, Theme.Gpu);
             tabCpu.Checked = true;
             tabCpu.CheckedChanged += delegate { ShowCurve(); };
-            hint = MakeLabel("", 232, 16, 406, false);
+            hint = Ui.MakeLabel("", 232, 16, 406, false);
             hint.TextAlign = ContentAlignment.TopRight;
             editor = new CurveEditor { Bounds = new Rectangle(8, 44, 636, 262), AccessibleName = "Fan curve" };
             editor.Changed += delegate
@@ -94,14 +120,14 @@ namespace ClevoFanControl
                 actions.Change(c => { if (cpu) c.CpuCurve = pts; else c.GpuCurve = pts; });
             };
             curveCard.Controls.AddRange(new Control[] { tabCpu, tabGpu, hint, editor });
-            curveCard.Controls.Add(MakeLabel("CPU safety temp", 14, 320, 98, false));
+            curveCard.Controls.Add(Ui.MakeLabel("CPU safety temp", 14, 320, 98, false));
             cpuSafety = MakeSafety(114, "CPU");
-            curveCard.Controls.Add(MakeLabel("°C", 168, 320, 24, false));
-            curveCard.Controls.Add(MakeLabel("GPU safety temp", 206, 320, 98, false));
+            curveCard.Controls.Add(Ui.MakeLabel("°C", 168, 320, 24, false));
+            curveCard.Controls.Add(Ui.MakeLabel("GPU safety temp", 206, 320, 98, false));
             gpuSafety = MakeSafety(306, "GPU");
-            curveCard.Controls.Add(MakeLabel("°C", 360, 320, 24, false));
+            curveCard.Controls.Add(Ui.MakeLabel("°C", 360, 320, 24, false));
             curveCard.Controls.AddRange(new Control[] { cpuSafety, gpuSafety });
-            var reset = MakeButton("Reset this curve", 518, 314, 120);
+            var reset = Ui.MakeButton("Reset this curve", 518, 314, 120);
             reset.Click += delegate
             {
                 bool cpu = tabCpu.Checked;
@@ -116,47 +142,31 @@ namespace ClevoFanControl
             onTop.CheckedChanged += delegate { TopMost = onTop.Checked; };
             startup = new CheckBox { Text = "Start with Windows", Bounds = new Rectangle(134, 568, 140, 24), AutoCheck = false };
             startup.Click += delegate { actions.ToggleStartup(); };
-            var cpuMenu = MakeButton("CPU clock && voltage ▾", 300, 565, 160);
-            cpuMenu.Click += delegate { actions.ShowCpuMenu(cpuMenu); };
-            var more = MakeButton("More ▾", 468, 565, 94);
-            more.Click += delegate { actions.ShowMenu(more); };
-            var exit = MakeButton("Exit", 572, 565, 94);
+            var cpuButton = Ui.MakeButton("CPU clock && voltage...", 300, 565, 160);
+            cpuButton.Click += delegate { actions.OpenCpu(); };
+            var settings = Ui.MakeButton("Settings...", 468, 565, 94);
+            settings.Click += delegate { actions.OpenSettings(); };
+            var exit = Ui.MakeButton("Exit", 572, 565, 94);
             exit.Click += delegate { actions.Exit(); };
             tips.SetToolTip(exit, "Closes the window and the tray icon");
-            status = MakeLabel("", 16, 608, 650, false);
-            Controls.AddRange(new Control[] { onTop, startup, cpuMenu, more, exit, status });
+            status = Ui.MakeLabel("", 16, 608, 650, false);
+            Controls.AddRange(new Control[] { onTop, startup, cpuButton, settings, exit, status });
+            updateText = Ui.MakeLabel("Update available", 440, 608, 124, false);
+            updateText.TextAlign = ContentAlignment.TopRight;
+            updateText.ForeColor = Theme.Cpu;
+            update = Ui.MakeButton("Update", 572, 602, 94);
+            update.Click += delegate { actions.Update(); };
+            updateText.Visible = update.Visible = false;
+            Controls.AddRange(new Control[] { updateText, update });
 
             ShowCurve();
         }
 
         // -------------------------------------------------------------- building blocks
-        static Label MakeLabel(string text, int x, int y, int w, bool bold)
-        {
-            var l = new Label { Text = text, Bounds = new Rectangle(x, y, w, 18), ForeColor = bold ? Theme.Text : Theme.Muted, UseMnemonic = false, AutoEllipsis = true };
-            if (bold) l.Font = new Font("Segoe UI Semibold", 9f);
-            return l;
-        }
-
-        static void Flatten(ButtonBase b)
-        {
-            b.FlatStyle = FlatStyle.Flat;
-            b.BackColor = Theme.Card;
-            b.FlatAppearance.BorderColor = Theme.Border;
-            b.FlatAppearance.MouseOverBackColor = Color.FromArgb(236, 241, 247);
-            b.FlatAppearance.MouseDownBackColor = Theme.Selected;
-        }
-
-        static Button MakeButton(string text, int x, int y, int w)
-        {
-            var b = new Button { Text = text, Bounds = new Rectangle(x, y, w, 28) };
-            Flatten(b);
-            return b;
-        }
-
         static RadioButton MakeToggle(string text, int x, int y, int w, Color accent)
         {
             var r = new RadioButton { Text = text, Bounds = new Rectangle(x, y, w, 28), Appearance = Appearance.Button, TextAlign = ContentAlignment.MiddleCenter };
-            Flatten(r);
+            Ui.Flatten(r);
             r.FlatAppearance.CheckedBackColor = Theme.Selected;
             r.CheckedChanged += delegate
             {
@@ -222,6 +232,19 @@ namespace ClevoFanControl
         {
             if (status.Text != text) status.Text = text;
             status.ForeColor = error ? Theme.Danger : Theme.Muted;
+        }
+
+        /// <summary>Shows the update text and button, or hides them when version is null.</summary>
+        public void ShowUpdate(Version version)
+        {
+            bool on = version != null;
+            if (on == updateOn) return;
+            updateOn = on;
+            updateText.Visible = update.Visible = on;
+            status.Width = on ? 420 : 650;
+            status.Height = on ? 32 : 18; // the text wraps in the narrower space
+            status.Top = on ? 600 : 608;
+            if (on) tips.SetToolTip(update, "Install version " + version);
         }
 
         void ShowCurve()

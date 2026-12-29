@@ -278,9 +278,10 @@ namespace ClevoFanControl
         public bool Succeeded { get; private set; }
         bool busy = true;
 
-        public SetupProgress(Func<Action<string>, string> work)
+        /// <summary>With the default texts this also reports success; otherwise it just closes.</summary>
+        public SetupProgress(Func<Action<string>, string> work, string title = "Setting up ClevoFanControl", string failed = null)
         {
-            Text = "Setting up ClevoFanControl";
+            Text = title;
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false; MinimizeBox = false; ControlBox = false;
             StartPosition = FormStartPosition.CenterScreen;
@@ -297,13 +298,13 @@ namespace ClevoFanControl
                 {
                     string note = null; Exception error = null;
                     try { note = work(t => BeginInvoke((Action)(() => step.Text = t))); }
-                    catch (Exception ex) { error = ex; Log.Write("setup failed: " + ex); }
+                    catch (Exception ex) { error = ex; Log.Write((failed ?? "setup failed") + ": " + ex); }
                     BeginInvoke((Action)(() =>
                     {
                         busy = false;
                         Succeeded = error == null;
-                        if (error != null) MessageBox.Show(this, "Setup didn't finish:\n\n" + error.Message, "ClevoFanControl", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                        else MessageBox.Show(this, note ?? "Everything is installed. The temperature is in the tray, next to the clock.", "ClevoFanControl",
+                        if (error != null) MessageBox.Show(this, (failed ?? "Setup didn't finish") + ":\n\n" + error.Message, "ClevoFanControl", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                        else if (failed == null) MessageBox.Show(this, note ?? "Everything is installed. The temperature is in the tray, next to the clock.", "ClevoFanControl",
                                              MessageBoxButtons.OK, note == null ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
                         Close();
                     }));

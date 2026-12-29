@@ -431,7 +431,7 @@ namespace ClevoFanControl
         public void Save()
         {
             Ini.WriteDurable(FilePath,
-"# ClevoFanControl CPU settings (use the tray menu; manual edits apply within a second).\r\n" +
+"# ClevoFanControl CPU settings (use the app; manual edits apply within a second).\r\n" +
 "# mode: stock (AMD default) | custom (fixed all-core clock + voltage)\r\n" +
 "# clocks in MHz (" + Ryzen.MinMhz + "-" + Ryzen.MaxMhz + "), voltages in mV (" + Ryzen.MinMv + "-" + Ryzen.MaxMv + ", 6.25 mV steps)\r\n" +
 "\r\n# Plugged in\r\n" +
@@ -1069,13 +1069,13 @@ namespace ClevoFanControl
     // ------------------------------------------------------------------ tray side
     class CpuTray
     {
-        class Preset { public string Name; public int Mhz; public double Mv; }
-        static readonly Preset[] Presets =
+        public class Preset { public string Name; public int Mhz; public double Mv; }
+        public static readonly Preset[] Presets =
         {
             new Preset { Name = "Cool", Mhz = 3100, Mv = 1000 },
             new Preset { Name = "Balanced", Mhz = 3600, Mv = 1125 },
         };
-        static readonly Preset BatterySaver = new Preset { Name = "Battery saver", Mhz = 3000, Mv = 1050 };
+        public static readonly Preset BatterySaver = new Preset { Name = "Battery saver", Mhz = 3000, Mv = 1050 };
 
         readonly Func<int> cpuTemp;
         ToolStripMenuItem root, miStatus, miDetail, miStock, miCustom, miTest, miBoot;
@@ -1088,10 +1088,14 @@ namespace ClevoFanControl
         readonly Action<string> notify;
         bool? lastGuard;
 
+        /// <summary>The same information as the menu, for the CPU window. Renewed by every Refresh.</summary>
+        public CpuView View = new CpuView();
+        public event Action Refreshed;
+
         public CpuTray(Func<int> cpuTemp, Action<string> notify) { this.cpuTemp = cpuTemp; this.notify = notify; }
 
-        static string Ghz(int mhz) { return (mhz / 1000.0).ToString("0.0#", CultureInfo.InvariantCulture) + " GHz"; }
-        static string Volts(double mv) { return (mv / 1000.0).ToString("0.000", CultureInfo.InvariantCulture) + " V"; }
+        public static string Ghz(int mhz) { return (mhz / 1000.0).ToString("0.0#", CultureInfo.InvariantCulture) + " GHz"; }
+        public static string Volts(double mv) { return (mv / 1000.0).ToString("0.000", CultureInfo.InvariantCulture) + " V"; }
 
         public ToolStripMenuItem Build()
         {
@@ -1130,6 +1134,21 @@ namespace ClevoFanControl
             miBoot = new ToolStripMenuItem("Apply at boot", null, delegate { Toggle(s => s.ApplyAtBoot = !s.ApplyAtBoot); });
             root.DropDownItems.Add(miBoot);
             return root;
+        }
+
+        public CpuActions Actions()
+        {
+            return new CpuActions
+            {
+                Choose = Choose, ChooseBattery = ChooseBattery, ToggleTest = ToggleTest,
+                ToggleBoot = () => Toggle(s => s.ApplyAtBoot = !s.ApplyAtBoot),
+            };
+        }
+
+        void Publish(CpuSettings s, CpuState st, double? ghz, bool canControl)
+        {
+            View = new CpuView { Settings = s, State = st, NowGhz = ghz, CanControl = canControl, Detail = miDetail.Text, Testing = testThread != null && testThread.IsAlive };
+            if (Refreshed != null) Refreshed();
         }
 
         CpuSettings lastSettings;
@@ -1270,6 +1289,7 @@ namespace ClevoFanControl
                 miStatus.Text = "CPU control unavailable" + (now != "" ? " (" + now + ")" : "");
                 miDetail.Text = !serviceFresh ? "The ClevoFanControl boot service isn't running" : (st.Error ?? "");
                 SetEnabled(false);
+                Publish(s, st, ghz, false);
                 return;
             }
             SetEnabled(true);
@@ -1309,6 +1329,7 @@ namespace ClevoFanControl
 
             miBoot.Checked = s.ApplyAtBoot;
             miTest.Text = testThread != null && testThread.IsAlive ? "Cancel stress test" : "Stress-test current setting (10 min)";
+            Publish(s, st, ghz, true);
         }
 
         void SetEnabled(bool on)

@@ -645,11 +645,14 @@ namespace ClevoFanControl
         CpuTray cpuTray;
         readonly NotifyIcon tray = new NotifyIcon();
         readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer();
-        ToolStripMenuItem miCurve, miAuto, miHalf, miMax, miCpu, miStartup, miStatus, miService, miServiceAction, miSetup;
+        ToolStripMenuItem miCurve, miAuto, miHalf, miMax, miStartup, miStatus, miService, miServiceAction, miSetup;
         DateTime lastTrayUpdate = DateTime.MinValue, lastSvcCheck = DateTime.MinValue;
         bool suspended, serviceRunning, serviceInstalled, startsWithWindows;
         MainWindow window;
+        CpuWindow cpuWindow;
+        SettingsWindow settingsWindow;
         int maxCpu, maxGpu;
+        readonly UpdateChecker updates = new UpdateChecker();
         IntPtr iconHandle = IntPtr.Zero;
 
         const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
@@ -680,10 +683,10 @@ namespace ClevoFanControl
             menu.Items.AddRange(new ToolStripItem[] { miCurve, miAuto, miHalf, miMax, new ToolStripSeparator() });
             cpuTray = new CpuTray(() => ctl.Last.CpuTemp,
                 msg => tray.ShowBalloonTip(6000, "ClevoFanControl", msg, ToolTipIcon.Warning));
-            menu.Items.Add(miCpu = cpuTray.Build());
+            menu.Items.Add(cpuTray.Build());
             menu.Items.Add(new ToolStripSeparator());
-            menu.Items.Add("Edit settings file...", null, delegate { try { Diag.Process.Start("notepad.exe", "\"" + Paths.ConfigFile + "\""); } catch { } });
-            menu.Items.Add("Reload settings", null, delegate { ctl.Cfg = LoadConfigOrDefault(); ctl.Reset(); ctl.MarkConfigSaved(); UpdateMenu(); Tick(); });
+            menu.Items.Add("Edit settings file...", null, delegate { EditSettings(); });
+            menu.Items.Add("Reload settings", null, delegate { ReloadSettings(); });
             miStartup = new ToolStripMenuItem("Start with Windows", null, delegate { ToggleStartup(); });
             menu.Items.Add(miStartup);
             miServiceAction = new ToolStripMenuItem("...", null, delegate { ToggleService(); });
@@ -722,14 +725,92 @@ namespace ClevoFanControl
                 {
                     Change = ChangeConfig,
                     ToggleStartup = ToggleStartup,
-                    ShowCpuMenu = b => miCpu.DropDown.Show(b, new Point(0, b.Height)),
-                    ShowMenu = b => tray.ContextMenuStrip.Show(b, new Point(0, b.Height)),
+                    OpenCpu = OpenCpuWindow,
+                    OpenSettings = OpenSettingsWindow,
+                    Update = InstallUpdate,
                     Exit = ExitThread,
                 });
+                window.VisibleChanged += delegate
+                {
+                    if (window.Visible) return;
+                    if (cpuWindow != null) cpuWindow.Hide();
+                    if (settingsWindow != null) settingsWindow.Hide();
+                };
             }
             UpdateMenu();
             UpdateWindow();
             window.Open();
+        }
+
+        void OpenCpuWindow()
+        {
+            if (cpuWindow == null)
+            {
+                cpuWindow = new CpuWindow(cpuTray.Actions());
+                cpuTray.Refreshed += delegate { if (cpuWindow.Visible) cpuWindow.ShowView(cpuTray.View); };
+            }
+            cpuWindow.ShowView(cpuTray.View);
+            cpuWindow.Open(window);
+        }
+
+        void OpenSettingsWindow()
+        {
+            if (settingsWindow == null)
+                settingsWindow = new SettingsWindow(new SettingsActions { ToggleService = ToggleService, RunSetup = RunSetup, EditFile = EditSettings, Reload = ReloadSettings, CheckUpdate = updates.Check, Update = InstallUpdate });
+            ShowUpdateState();
+            UpdateMenu();
+            settingsWindow.Open(window);
+        }
+
+        void ShowUpdateState()
+        {
+            if (window != null) window.ShowUpdate(updates.Available);
+            if (settingsWindow != null) settingsWindow.ShowUpdate(updates.Text, updates.Available != null);
+        }
+
+        void InstallUpdate()
+        {
+            if (updates.Available == null) return;
+            if (MessageBox.Show("Update to version " + updates.Available + "?\n\n" +
+                    (serviceInstalled ? "Windows will ask for permission. Until the new version is running, the fans go back to Clevo's own control and the CPU to AMD stock."
+                                      : "The app restarts. Until then, the fans go back to Clevo's own control."),
+                    "ClevoFanControl", MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK) return;
+
+            string exe = serviceInstalled ? Paths.InstalledExe : Application.ExecutablePath;
+            if (serviceInstalled)
+            {
+                try
+                {
+                    if (LocalControl) ctl.ReleaseToFirmware(); // this thread waits, so don't leave the fans on a fixed speed
+                    using (var p = Diag.Process.Start(new Diag.ProcessStartInfo(Application.ExecutablePath, "--update") { UseShellExecute = true, Verb = "runas" }))
+                    {
+                        p.WaitForExit();
+                        if (p.ExitCode != 0) { CheckService(true); ctl.Reset(); return; } // it has already shown why
+                    }
+                }
+                catch (System.ComponentModel.Win32Exception) { ctl.Reset(); return; } // UAC prompt cancelled
+                try { if (startsWithWindows) Startup.Enable(exe); } catch { }
+            }
+            else
+            {
+                using (var f = new SetupProgress(report => Updater.UpdatePortable(exe, report), "Updating ClevoFanControl", "The update didn't finish"))
+                {
+                    f.ShowDialog();
+                    if (!f.Succeeded) return;
+                }
+            }
+            if (LocalControl) { Dchu.SetAuto(); LocalControl = false; }
+            Diag.Process.Start(new Diag.ProcessStartInfo(exe, "--takeover") { UseShellExecute = false });
+            ExitThread();
+        }
+
+        void EditSettings() { try { Diag.Process.Start("notepad.exe", "\"" + Paths.ConfigFile + "\""); } catch { } }
+
+        void ReloadSettings()
+        {
+            ctl.Cfg = LoadConfigOrDefault();
+            ctl.ConfigError = null;
+            ctl.Reset(); ctl.MarkConfigSaved(); UpdateMenu(); Tick();
         }
 
         void UpdateWindow()
@@ -775,7 +856,9 @@ namespace ClevoFanControl
                            : serviceInstalled ? "Boot service: installed but stopped (tray is controlling)"
                            : "Boot service: not installed (fans controlled only after sign-in)";
             miServiceAction.Text = serviceInstalled ? "Remove boot service (admin)..." : "Install boot service (admin)...";
-            miSetup.Visible = Setup.AnythingMissing;
+            bool missing = Setup.AnythingMissing;
+            miSetup.Visible = missing;
+            if (settingsWindow != null) settingsWindow.ShowState(serviceRunning, serviceInstalled, missing, Paths.ConfigFile);
         }
 
         void CheckService(bool force)
@@ -798,6 +881,8 @@ namespace ClevoFanControl
             try
             {
                 CheckService(false);
+                updates.Tick(now);
+                ShowUpdateState();
                 if (ctl.ReloadIfChanged(now)) UpdateMenu();
                 if (serviceRunning)
                 {
@@ -937,6 +1022,8 @@ namespace ClevoFanControl
         {
             timer.Stop();
             if (LocalControl) Dchu.SetAuto();
+            if (cpuWindow != null) cpuWindow.Dispose();
+            if (settingsWindow != null) settingsWindow.Dispose();
             if (window != null) window.Dispose();
             tray.Visible = false;
             tray.Dispose();
@@ -1073,6 +1160,7 @@ namespace ClevoFanControl
 
             if (has("--install-service")) return AdminAction(delegate { ServiceSetup.Install(Application.ExecutablePath); }, "Installing the boot service");
             if (has("--setup")) return Setup.RunElevated(); // installs everything that's missing (needs admin)
+            if (has("--update")) return Updater.RunElevated(); // downloads and installs the latest release (needs admin)
             if (has("--uninstall-service")) return AdminAction(ServiceSetup.Uninstall, "Removing the boot service");
 
             ExitSignal = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\ClevoFanControl.Exit");
